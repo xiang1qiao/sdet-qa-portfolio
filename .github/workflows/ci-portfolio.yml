@@ -1,0 +1,238 @@
+name: SDET QA Portfolio CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  # ============================================================
+  # Job 1: 项目一 (RuoYi RBAC 36条) + 项目三 (QA-Hub 13条含跨项目联动)
+  # ============================================================
+  project1-and-project3:
+    name: P1 RuoYi RBAC & P3 QA-Hub Platform
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0-debian
+        env:
+          MYSQL_ROOT_PASSWORD: root123456
+          MYSQL_DATABASE: ry_vue
+        ports:
+          - 13306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -proot123456"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            project1-ruoyi-qa/requirements.txt
+            project3-test-platform/requirements.txt
+
+      - name: Install P1 & P3 dependencies
+        run: |
+          pip install -r project1-ruoyi-qa/requirements.txt
+          pip install -r project3-test-platform/requirements.txt
+
+      - name: Initialize P1 MySQL schema (UTF-8)
+        run: |
+          python -c "
+          import pathlib, pymysql
+          sql = pathlib.Path('project1-ruoyi-qa/docker/init.sql').read_text(encoding='utf-8')
+          conn = pymysql.connect(host='127.0.0.1', port=13306, user='root', password='root123456', charset='utf8mb4', autocommit=True)
+          with conn.cursor() as cur:
+              for stmt in [s.strip() for s in sql.split(';') if s.strip()]:
+                  cur.execute(stmt)
+          conn.close()
+          print('P1 MySQL schema initialized successfully.')
+          "
+
+      - name: Start P1 RuoYi-Protocol SUT (:8081)
+        working-directory: project1-ruoyi-qa
+        run: |
+          nohup uvicorn app:app --app-dir sut-ruoyi --host 127.0.0.1 --port 8081 > sut-p1.log 2>&1 &
+          for i in $(seq 1 25); do
+            curl -sf http://127.0.0.1:8081/health && break || sleep 1
+          done
+          curl -sf http://127.0.0.1:8081/health
+
+      - name: Run Project 1 API Regression (36 tests)
+        working-directory: project1-ruoyi-qa
+        run: pytest -v --alluredir=reports/allure-results --junitxml=reports/junit.xml
+
+      - name: Run Project 3 Platform Self-Tests & AI Eval (13 tests, incl. P1 live scheduling)
+        working-directory: project3-test-platform
+        run: pytest tests/ ai_eval_suite/ -v --junitxml=reports/junit.xml
+
+      - name: Upload P1 & P3 Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-and-p3-reports
+          path: |
+            project1-ruoyi-qa/reports/
+            project3-test-platform/reports/
+
+  # ============================================================
+  # Job 2: 项目二 (电商全链路 23 API + 8 Playwright UI = 31条)
+  # ============================================================
+  project2-mall-qa:
+    name: P2 Mall API & Playwright UI Regression
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0-debian
+        env:
+          MYSQL_ROOT_PASSWORD: root123456
+          MYSQL_DATABASE: mall_qa
+        ports:
+          - 23306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -proot123456"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 26379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: project2-mall-qa/requirements.txt
+
+      - name: Install P2 dependencies & Playwright Chromium
+        run: |
+          pip install -r project2-mall-qa/requirements.txt
+          playwright install chromium --with-deps
+
+      - name: Initialize P2 MySQL schema (UTF-8)
+        run: |
+          python -c "
+          import pathlib, pymysql
+          sql = pathlib.Path('project2-mall-qa/docker/init.sql').read_text(encoding='utf-8')
+          conn = pymysql.connect(host='127.0.0.1', port=23306, user='root', password='root123456', charset='utf8mb4', autocommit=True)
+          with conn.cursor() as cur:
+              for stmt in [s.strip() for s in sql.split(';') if s.strip()]:
+                  cur.execute(stmt)
+          conn.close()
+          print('P2 MySQL schema initialized successfully.')
+          "
+
+      - name: Start P2 Mall SUT (:8082)
+        working-directory: project2-mall-qa
+        run: |
+          nohup uvicorn app:app --app-dir sut-mall --host 127.0.0.1 --port 8082 > sut-p2.log 2>&1 &
+          for i in $(seq 1 25); do
+            curl -sf http://127.0.0.1:8082/health && break || sleep 1
+          done
+          curl -sf http://127.0.0.1:8082/health
+
+      - name: Run Project 2 API + Playwright UI Regression (31 tests)
+        working-directory: project2-mall-qa
+        run: pytest tests/api tests/ui -v --alluredir=reports/allure-results --junitxml=reports/junit.xml
+
+      - name: Upload P2 Test Reports & Traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2-mall-reports
+          path: project2-mall-qa/reports/
+
+  # ============================================================
+  # Job 3: 项目四 (GitHub 开源 agent-service-toolkit 5层 24条)
+  # ============================================================
+  project4-agent-eval:
+    name: P4 Open-Source AI Agent 5-Layer Eval
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: project4-agent-eval/requirements.txt
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install P4 test runner & Mock LLM dependencies
+        run: pip install -r project4-agent-eval/requirements.txt
+
+      - name: Clone & sync open-source JoshuaC215/agent-service-toolkit
+        working-directory: project4-agent-eval
+        run: |
+          git clone --depth 1 https://github.com/JoshuaC215/agent-service-toolkit.git sut-agent-service-toolkit
+          cd sut-agent-service-toolkit
+          UV_PROJECT_ENVIRONMENT=../.venv-sut uv sync --no-dev
+
+      - name: Start Mock LLM (:8085) & Open-Source Agent (:8084)
+        working-directory: project4-agent-eval
+        env:
+          COMPATIBLE_API_KEY: mock-local-api-key
+          COMPATIBLE_BASE_URL: http://127.0.0.1:8085/v1
+          COMPATIBLE_MODEL: mock-gpt-4o-mini
+          AUTH_SECRET: agent-qa-bearer-secret-2026
+          AGENT_RECURSION_LIMIT: "8"
+          DATABASE_TYPE: sqlite
+          SQLITE_DB_PATH: agent_checkpoints.db
+          HOST: 127.0.0.1
+          PORT: "8084"
+          LOG_LEVEL: INFO
+        run: |
+          nohup uvicorn server:app --app-dir mock_llm --host 127.0.0.1 --port 8085 > mock-llm.log 2>&1 &
+          for i in $(seq 1 15); do
+            curl -sf http://127.0.0.1:8085/health && break || sleep 1
+          done
+          PYTHONPATH=sut-agent-service-toolkit/src nohup .venv-sut/bin/python -u sut-agent-service-toolkit/src/run_service.py > agent-sut.log 2>&1 &
+          for i in $(seq 1 45); do
+            curl -sf http://127.0.0.1:8084/health && break || sleep 1
+          done
+          curl -sf http://127.0.0.1:8084/health
+
+      - name: Run Project 4 5-Layer AI Agent Suite (24 tests)
+        working-directory: project4-agent-eval
+        run: pytest -v --alluredir=reports/allure-results --junitxml=reports/junit.xml
+
+      - name: Upload P4 Agent Eval Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-agent-eval-reports
+          path: project4-agent-eval/reports/

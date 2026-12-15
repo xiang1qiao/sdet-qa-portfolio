@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QA Mall 电商全链路测试商城</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #f4f6f9; color: #1e293b; }
+    header { background: #0f172a; color: #fff; padding: 14px 28px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 18px; }
+    .container { max-width: 1180px; margin: 20px auto; padding: 0 16px; display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+    .card { background: #fff; border-radius: 10px; padding: 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, .06); margin-bottom: 16px; }
+    .toolbar { display: flex; gap: 10px; margin-bottom: 16px; }
+    input, select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; }
+    button { padding: 8px 14px; border: none; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; font-weight: 500; }
+    button.secondary { background: #475569; }
+    button.danger { background: #dc2626; }
+    button.success { background: #16a34a; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+    .product { border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; }
+    .price { color: #e11d48; font-size: 18px; font-weight: 700; margin: 6px 0; }
+    .stock { font-size: 12px; color: #64748b; }
+    .toast { position: fixed; top: 18px; right: 20px; padding: 12px 18px; border-radius: 8px; background: #0f172a; color: #fff; display: none; z-index: 999; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+    .toast.show { display: block; }
+    .cart-item, .order-item { border-bottom: 1px solid #e2e8f0; padding: 10px 0; font-size: 14px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge.PENDING_PAY { background: #fef3c7; color: #92400e; }
+    .badge.PAID { background: #dcfce7; color: #166534; }
+    .badge.CANCELLED { background: #fee2e2; color: #991b1b; }
+    .login-box { display: flex; gap: 8px; align-items: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>QA Mall 电商测试系统</h1>
+    <div id="auth-area" class="login-box"></div>
+  </header>
+
+  <div id="toast" class="toast" data-testid="toast-msg"></div>
+
+  <div class="container">
+    <main>
+      <div class="card">
+        <div class="toolbar">
+          <input id="search-input" data-testid="search-input" type="text" placeholder="搜索商品名称..." style="flex:1" />
+          <select id="category-select" data-testid="category-select">
+            <option value="">全部分类</option>
+            <option value="electronics">数码电子</option>
+            <option value="books">图书教材</option>
+          </select>
+          <button id="search-btn" data-testid="search-btn" onclick="loadProducts()">搜索</button>
+        </div>
+        <div id="product-list" class="grid" data-testid="product-list"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">我的订单</h3>
+        <div id="order-list" data-testid="order-list">请登录后查看订单</div>
+      </div>
+    </main>
+
+    <aside>
+      <div class="card">
+        <h3 style="margin-top:0">购物车</h3>
+        <div id="cart-list" data-testid="cart-list">购物车为空</div>
+        <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;">
+          <strong>合计：<span id="cart-total" data-testid="cart-total">¥0.00</span></strong>
+          <button id="checkout-btn" data-testid="checkout-btn" class="success" onclick="checkout()">提交订单</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
+    }
+
+    function getToken() { return localStorage.getItem('mall_token') || ''; }
+    function getUser() { try { return JSON.parse(localStorage.getItem('mall_user') || 'null'); } catch { return null; } }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+      const token = getToken();
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      return res.json();
+    }
+
+    function renderAuth() {
+      const area = document.getElementById('auth-area');
+      const user = getUser();
+      if (user && getToken()) {
+        area.innerHTML = `
+          <span data-testid="current-user">你好，${user.nickname} (${user.username})</span>
+          <button data-testid="logout-btn" class="secondary" onclick="logout()">退出</button>
+        `;
+      } else {
+        area.innerHTML = `
+          <input id="login-username" data-testid="login-username" placeholder="用户名 (buyer1)" value="" />
+          <input id="login-password" data-testid="login-password" type="password" placeholder="密码" value="" />
+          <button id="login-btn" data-testid="login-btn" onclick="doLogin()">登录</button>
+        `;
+      }
+    }
+
+    async function doLogin() {
+      const username = document.getElementById('login-username').value.trim();
+      const password = document.getElementById('login-password').value;
+      const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+      if (res.code === 200) {
+        localStorage.setItem('mall_token', res.data.token);
+        localStorage.setItem('mall_user', JSON.stringify(res.data.user));
+        showToast('登录成功');
+        renderAuth();
+        await Promise.all([loadCart(), loadOrders()]);
+      } else {
+        showToast(res.msg || '登录失败');
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem('mall_token');
+      localStorage.removeItem('mall_user');
+      renderAuth();
+      document.getElementById('cart-list').innerHTML = '请先登录';
+      document.getElementById('cart-total').textContent = '¥0.00';
+      document.getElementById('order-list').innerHTML = '请登录后查看订单';
+      showToast('已退出登录');
+    }
+
+    async function loadProducts() {
+      const kw = document.getElementById('search-input').value.trim();
+      const cat = document.getElementById('category-select').value;
+      const q = new URLSearchParams({ page: 1, size: 12 });
+      if (kw) q.set('keyword', kw);
+      if (cat) q.set('category', cat);
+      const res = await api('/api/products?' + q.toString());
+      const box = document.getElementById('product-list');
+      if (res.code !== 200 || !res.data.items.length) {
+        box.innerHTML = '<div data-testid="empty-products">暂无匹配商品</div>';
+        return;
+      }
+      box.innerHTML = res.data.items.map(p => `
+        <div class="product" data-testid="product-card-${p.id}">
+          <div>
+            <div style="font-weight:600" data-testid="product-name-${p.id}">${p.name}</div>
+            <div class="price" data-testid="product-price-${p.id}">¥${Number(p.price).toFixed(2)}</div>
+            <div class="stock" data-testid="product-stock-${p.id}">库存：${p.stock}</div>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:6px;align-items:center;">
+            <input type="number" min="1" max="99" value="1" id="qty-${p.id}" data-testid="qty-input-${p.id}" style="width:64px" />
+            <button data-testid="add-cart-${p.id}" onclick="addToCart(${p.id})">加入购物车</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function addToCart(productId) {
+      if (!getToken()) { showToast('请先登录'); return; }
+      const qty = parseInt(document.getElementById('qty-' + productId).value || '1', 10);
+      const res = await api('/api/cart/items', { method: 'POST', body: JSON.stringify({ product_id: productId, quantity: qty }) });
+      showToast(res.msg || (res.code === 200 ? '已加入购物车' : '加购失败'));
+      if (res.code === 200) await loadCart();
+    }
+
+    async function loadCart() {
+      const box = document.getElementById('cart-list');
+      const totalEl = document.getElementById('cart-total');
+      if (!getToken()) { box.innerHTML = '请先登录'; totalEl.textContent = '¥0.00'; return; }
+      const res = await api('/api/cart');
+      if (res.code !== 200 || !res.data.items.length) {
+        box.innerHTML = '<div data-testid="empty-cart">购物车为空</div>';
+        totalEl.textContent = '¥0.00';
+        return;
+      }
+      box.innerHTML = res.data.items.map(item => `
+        <div class="cart-item" data-testid="cart-item-${item.product_id}">
+          <div style="font-weight:600">${item.name}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+            <span>¥${Number(item.price).toFixed(2)} × <strong data-testid="cart-qty-${item.product_id}">${item.quantity}</strong></span>
+            <div>
+              <button class="secondary" data-testid="cart-inc-${item.product_id}" onclick="updateCartQty(${item.product_id}, ${item.quantity + 1})">+</button>
+              <button class="danger" data-testid="cart-del-${item.product_id}" onclick="removeCart(${item.product_id})">删</button>
+            </div>
+          </div>
+        </div>
+      `).join('');
+      totalEl.textContent = '¥' + Number(res.data.total_amount).toFixed(2);
+    }
+
+    async function updateCartQty(productId, qty) {
+      const res = await api('/api/cart/items/' + productId, { method: 'PUT', body: JSON.stringify({ quantity: qty }) });
+      showToast(res.msg);
+      if (res.code === 200) await loadCart();
+    }
+
+    async function removeCart(productId) {
+      const res = await api('/api/cart/items/' + productId, { method: 'DELETE' });
+      showToast(res.msg);
+      await loadCart();
+    }
+
+    async function checkout() {
+      if (!getToken()) { showToast('请先登录'); return; }
+      const idemKey = 'ui-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
+      const res = await api('/api/orders', {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idemKey },
+        body: JSON.stringify({ idempotency_key: idemKey })
+      });
+      showToast(res.msg || '操作完成');
+      if (res.code === 200) {
+        await Promise.all([loadProducts(), loadCart(), loadOrders()]);
+      }
+    }
+
+    async function loadOrders() {
+      const box = document.getElementById('order-list');
+      if (!getToken()) { box.innerHTML = '请登录后查看订单'; return; }
+      const res = await api('/api/orders');
+      if (res.code !== 200 || !res.data.length) {
+        box.innerHTML = '<div data-testid="empty-orders">暂无订单</div>';
+        return;
+      }
+      box.innerHTML = res.data.map(o => `
+        <div class="order-item" data-testid="order-card-${o.order_no}">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span><strong data-testid="order-no">${o.order_no}</strong> · ¥${Number(o.total_amount).toFixed(2)}</span>
+            <span class="badge ${o.status}" data-testid="order-status-${o.order_no}">${o.status}</span>
+          </div>
+          <div style="margin-top:6px;display:flex;gap:8px;">
+            ${o.status === 'PENDING_PAY' ? `
+              <button class="success" data-testid="pay-order-${o.order_no}" onclick="payOrder('${o.order_no}')">模拟支付</button>
+              <button class="danger" data-testid="cancel-order-${o.order_no}" onclick="cancelOrder('${o.order_no}')">取消订单</button>
+            ` : ''}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function payOrder(orderNo) {
+      const res = await api('/api/orders/' + orderNo + '/pay', { method: 'POST' });
+      showToast(res.msg);
+      await loadOrders();
+    }
+
+    async function cancelOrder(orderNo) {
+      const res = await api('/api/orders/' + orderNo + '/cancel', { method: 'POST' });
+      showToast(res.msg);
+      await Promise.all([loadProducts(), loadOrders()]);
+    }
+
+    renderAuth();
+    loadProducts();
+    if (getToken()) { loadCart(); loadOrders(); }
+  </script>
+</body>
+</html>

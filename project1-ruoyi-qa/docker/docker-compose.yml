@@ -1,0 +1,30 @@
+name: p1-ruoyi
+services:
+  ruoyi-mysql:
+    image: mysql:8.0-debian
+    container_name: p1-ruoyi-mysql
+    command: ["--skip-name-resolve", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-root123456}
+      MYSQL_DATABASE: ${DB_NAME:-ry_vue}
+      TZ: Asia/Shanghai
+    ports:
+      - "${DB_PORT:-13306}:3306"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot123456"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ruoyi-redis:
+    image: redis:7-alpine
+    container_name: p1-ruoyi-redis
+    ports:
+      - "${REDIS_PORT:-16379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

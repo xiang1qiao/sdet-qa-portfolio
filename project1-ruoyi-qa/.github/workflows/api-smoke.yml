@@ -1,0 +1,57 @@
+name: Project1 RuoYi RBAC API Smoke & Regression
+
+on:
+  push:
+    paths:
+      - "project1-ruoyi-qa/**"
+  pull_request:
+    paths:
+      - "project1-ruoyi-qa/**"
+  workflow_dispatch:
+
+jobs:
+  api-regression:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0-debian
+        env:
+          MYSQL_ROOT_PASSWORD: root123456
+          MYSQL_DATABASE: ry_vue
+        ports:
+          - 13306:3306
+        options: --health-cmd="mysqladmin ping -h localhost -proot123456" --health-interval=5s --health-timeout=3s --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 16379:6379
+        options: --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=3s --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r project1-ruoyi-qa/requirements.txt
+
+      - name: Initialize MySQL schema
+        run: mysql -h 127.0.0.1 -P 13306 -u root -proot123456 < project1-ruoyi-qa/docker/init.sql
+
+      - name: Start RuoYi-Protocol SUT
+        working-directory: project1-ruoyi-qa
+        run: |
+          nohup uvicorn app:app --app-dir sut-ruoyi --host 127.0.0.1 --port 8081 > sut.log 2>&1 &
+          for i in {1..20}; do curl -sf http://127.0.0.1:8081/health && break || sleep 1; done
+
+      - name: Run Pytest API Regression
+        working-directory: project1-ruoyi-qa
+        run: pytest -v --alluredir=reports/allure-results --junitxml=reports/junit.xml
+
+      - name: Upload Test Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: project1-allure-results
+          path: project1-ruoyi-qa/reports/

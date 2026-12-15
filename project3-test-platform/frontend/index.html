@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QA-Hub 轻量级自动化测试管理平台</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #e2e8f0; }
+    header { background: #1e293b; border-bottom: 1px solid #334155; padding: 14px 28px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 18px; color: #38bdf8; }
+    .wrap { max-width: 1260px; margin: 20px auto; padding: 0 18px; }
+    .grid { display: grid; grid-template-columns: 1fr 1.35fr; gap: 18px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .card h3 { margin: 0 0 12px; font-size: 15px; color: #f8fafc; }
+    input, select { background: #0f172a; color: #e2e8f0; border: 1px solid #475569; border-radius: 6px; padding: 7px 10px; }
+    button { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 7px 12px; cursor: pointer; font-weight: 500; font-size: 13px; }
+    button.green { background: #16a34a; }
+    button.amber { background: #d97706; }
+    button.red { background: #dc2626; }
+    button.gray { background: #475569; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #334155; }
+    th { color: #94a3b8; font-weight: 600; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .PENDING { background: #475569; color: #f8fafc; }
+    .RUNNING { background: #1d4ed8; color: #dbeafe; }
+    .SUCCESS { background: #15803d; color: #dcfce7; }
+    .FAILED, .TIMEOUT { background: #b91c1c; color: #fee2e2; }
+    .CANCELLED { background: #78350f; color: #fef3c7; }
+    pre { background: #020617; color: #a7f3d0; padding: 12px; border-radius: 8px; max-height: 280px; overflow: auto; font-size: 12px; line-height: 1.5; }
+    .bar { display: flex; gap: 8px; align-items: center; }
+    .msg { position: fixed; top: 16px; right: 20px; background: #0284c7; color: #fff; padding: 10px 16px; border-radius: 8px; display: none; z-index: 999; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>QA-Hub · 轻量级自动化测试管理平台</h1>
+    <div id="auth-bar" class="bar"></div>
+  </header>
+
+  <div id="msg" class="msg"></div>
+
+  <div class="wrap">
+    <div id="login-hint" class="card" style="display:none">
+      <h3>请先登录控制台</h3>
+      <p style="color:#94a3b8;font-size:13px">默认测试账号：<code>admin / Admin@123</code>（管理员）、<code>qa_engineer / Qa@123456</code>（测试工程师）、<code>viewer / Viewer@123</code>（只读）</p>
+    </div>
+
+    <div id="main-panel" style="display:none">
+      <div class="grid">
+        <div>
+          <div class="card">
+            <h3>测试计划（已纳管项目一 / 项目二 / AI 评测白名单套件）</h3>
+            <table>
+              <thead>
+                <tr><th>ID</th><th>计划名称</th><th>白名单套件</th><th>操作</th></tr>
+              </thead>
+              <tbody id="plans-body"></tbody>
+            </table>
+          </div>
+
+          <div class="card">
+            <h3>最近审计日志 (Audit Trail)</h3>
+            <table>
+              <thead>
+                <tr><th>操作人</th><th>动作</th><th>资源</th><th>详情</th></tr>
+              </thead>
+              <tbody id="audit-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <h3 style="margin:0">异步任务执行记录</h3>
+              <button class="gray" onclick="refreshAll()">刷新状态</button>
+            </div>
+            <table>
+              <thead>
+                <tr><th>Task</th><th>模式</th><th>状态</th><th>通过/总数</th><th>操作</th></tr>
+              </thead>
+              <tbody id="tasks-body"></tbody>
+            </table>
+          </div>
+
+          <div class="card">
+            <h3>实时执行日志 <span id="log-title" style="color:#38bdf8;font-size:12px"></span></h3>
+            <pre id="log-box">点击任意任务的「日志」按钮查看详细输出...</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const getToken = () => localStorage.getItem('qahub_token') || '';
+    const getUser = () => { try { return JSON.parse(localStorage.getItem('qahub_user') || 'null'); } catch { return null; } };
+
+    function toast(text) {
+      const el = document.getElementById('msg');
+      el.textContent = text;
+      el.style.display = 'block';
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => el.style.display = 'none', 3200);
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+      if (getToken()) headers['Authorization'] = 'Bearer ' + getToken();
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const isText = (res.headers.get('content-type') || '').includes('text/plain');
+      const data = isText ? await res.text() : await res.json();
+      if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+      return data;
+    }
+
+    function renderAuth() {
+      const bar = document.getElementById('auth-bar');
+      const user = getUser();
+      if (user && getToken()) {
+        bar.innerHTML = `<span>${user.username} (${user.role})</span><button class="gray" onclick="logout()">退出</button>`;
+        document.getElementById('login-hint').style.display = 'none';
+        document.getElementById('main-panel').style.display = 'block';
+        refreshAll();
+      } else {
+        bar.innerHTML = `
+          <input id="u" placeholder="用户名" value="admin" />
+          <input id="p" type="password" placeholder="密码" value="Admin@123" />
+          <button onclick="login()">登录</button>
+        `;
+        document.getElementById('login-hint').style.display = 'block';
+        document.getElementById('main-panel').style.display = 'none';
+      }
+    }
+
+    async function login() {
+      try {
+        const res = await api('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ username: document.getElementById('u').value, password: document.getElementById('p').value })
+        });
+        localStorage.setItem('qahub_token', res.token);
+        localStorage.setItem('qahub_user', JSON.stringify(res.user));
+        toast('登录成功');
+        renderAuth();
+      } catch (e) { toast(e.message); }
+    }
+
+    function logout() {
+      localStorage.removeItem('qahub_token');
+      localStorage.removeItem('qahub_user');
+      renderAuth();
+    }
+
+    async function refreshAll() {
+      if (!getToken()) return;
+      try {
+        const [plans, tasks, audits] = await Promise.all([
+          api('/api/plans'),
+          api('/api/tasks'),
+          api('/api/audit-logs')
+        ]);
+        document.getElementById('plans-body').innerHTML = plans.map(p => `
+          <tr>
+            <td>#${p.id}</td>
+            <td>${p.name}</td>
+            <td><code>${p.suite_key}</code></td>
+            <td><button class="green" onclick="runPlan(${p.id})">执行</button></td>
+          </tr>
+        `).join('');
+
+        document.getElementById('tasks-body').innerHTML = tasks.map(t => `
+          <tr>
+            <td>#${t.id} (P${t.plan_id})</td>
+            <td>${t.run_mode} #${t.attempt}</td>
+            <td><span class="badge ${t.status}">${t.status}</span></td>
+            <td>${t.passed_cases} / ${t.total_cases}</td>
+            <td class="bar">
+              <button class="gray" onclick="viewLog(${t.id})">日志</button>
+              ${(t.status === 'PENDING' || t.status === 'RUNNING') ? `<button class="red" onclick="cancelTask(${t.id})">取消</button>` : ''}
+              ${(t.status === 'FAILED' || t.status === 'TIMEOUT') ? `<button class="amber" onclick="retryTask(${t.id})">重试</button>` : ''}
+              ${(t.status !== 'PENDING' && t.status !== 'RUNNING') ? `<button onclick="rerunTask(${t.id})">重跑</button>` : ''}
+            </td>
+          </tr>
+        `).join('');
+
+        document.getElementById('audit-body').innerHTML = audits.slice(0, 10).map(a => `
+          <tr><td>${a.actor}</td><td><code>${a.action}</code></td><td>${a.resource}</td><td>${a.detail}</td></tr>
+        `).join('');
+      } catch (e) { toast(e.message); }
+    }
+
+    async function runPlan(id) {
+      try {
+        const t = await api('/api/plans/' + id + '/run', { method: 'POST' });
+        toast('已提交异步任务 #' + t.id);
+        refreshAll();
+        viewLog(t.id);
+      } catch (e) { toast(e.message); }
+    }
+
+    async function cancelTask(id) {
+      try { await api('/api/tasks/' + id + '/cancel', { method: 'POST' }); toast('已请求取消 #' + id); refreshAll(); }
+      catch (e) { toast(e.message); }
+    }
+
+    async function retryTask(id) {
+      try { const t = await api('/api/tasks/' + id + '/retry', { method: 'POST' }); toast('已发起重试 #' + t.id); refreshAll(); }
+      catch (e) { toast(e.message); }
+    }
+
+    async function rerunTask(id) {
+      try { const t = await api('/api/tasks/' + id + '/rerun', { method: 'POST' }); toast('已发起全新重跑 #' + t.id); refreshAll(); }
+      catch (e) { toast(e.message); }
+    }
+
+    async function viewLog(id) {
+      try {
+        document.getElementById('log-title').textContent = 'Task #' + id;
+        const txt = await api('/api/tasks/' + id + '/log');
+        document.getElementById('log-box').textContent = txt;
+      } catch (e) { toast(e.message); }
+    }
+
+    renderAuth();
+    setInterval(() => { if (getToken()) refreshAll(); }, 4000);
+  </script>
+</body>
+</html>

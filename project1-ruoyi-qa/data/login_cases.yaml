@@ -1,0 +1,31 @@
+invalid_logins:
+  - case_id: "TC-AUTH-003"
+    title: "密码错误登录失败"
+    username: "admin"
+    password: "wrong_password"
+    expected_code: 500
+  - case_id: "TC-AUTH-004"
+    title: "不存在的用户名登录失败"
+    username: "non_existent_user_999"
+    password: "any_password"
+    expected_code: 500
+  - case_id: "TC-AUTH-005"
+    title: "用户名为空字符串拦截"
+    username: ""
+    password: "admin123"
+    expected_code: 400
+  - case_id: "TC-AUTH-006"
+    title: "密码为空字符串拦截"
+    username: "admin"
+    password: ""
+    expected_code: 400
+  - case_id: "TC-AUTH-007"
+    title: "SQL注入Payload禁止绕过登录"
+    username: "admin' OR '1'='1"
+    password: "any"
+    expected_code: 500
+  - case_id: "TC-AUTH-008"
+    title: "已停用状态账号禁止登录"
+    username: "disabled_user"
+    password: "disabled123"
+    expected_code: 500

@@ -1,0 +1,11 @@
+name: p3-platform
+services:
+  qa-platform:
+    build: .
+    container_name: p3-qa-platform
+    ports:
+      - "8083:8083"
+    environment:
+      PLATFORM_JWT_SECRET: ${PLATFORM_JWT_SECRET:-test-platform-jwt-secret-key-2026-secure}
+      PLATFORM_MAX_TIMEOUT: "300"
+      PLATFORM_MAX_WORKERS: "3"

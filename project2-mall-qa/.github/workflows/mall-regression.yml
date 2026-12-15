@@ -1,0 +1,65 @@
+name: Project2 Mall API & UI Regression
+
+on:
+  push:
+    paths:
+      - "project2-mall-qa/**"
+  pull_request:
+    paths:
+      - "project2-mall-qa/**"
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  mall-regression:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0-debian
+        env:
+          MYSQL_ROOT_PASSWORD: root123456
+          MYSQL_DATABASE: mall_qa
+        ports:
+          - 23306:3306
+        options: --health-cmd="mysqladmin ping -h localhost -proot123456" --health-interval=5s --health-timeout=3s --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 26379:6379
+        options: --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=3s --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies & Playwright Chromium
+        run: |
+          pip install -r project2-mall-qa/requirements.txt
+          playwright install chromium
+
+      - name: Initialize MySQL schema
+        run: mysql -h 127.0.0.1 -P 23306 -u root -proot123456 < project2-mall-qa/docker/init.sql
+
+      - name: Start Mall SUT
+        working-directory: project2-mall-qa
+        run: |
+          nohup uvicorn app:app --app-dir sut-mall --host 127.0.0.1 --port 8082 > mall.log 2>&1 &
+          for i in {1..20}; do curl -sf http://127.0.0.1:8082/health && break || sleep 1; done
+
+      - name: Run API Regression
+        working-directory: project2-mall-qa
+        run: pytest tests/api -v --alluredir=reports/allure-results --junitxml=reports/junit-api.xml
+
+      - name: Run Playwright UI Regression
+        working-directory: project2-mall-qa
+        run: pytest tests/ui -v --alluredir=reports/allure-results --junitxml=reports/junit-ui.xml
+
+      - name: Upload Test Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: project2-regression-reports
+          path: project2-mall-qa/reports/

@@ -1,0 +1,147 @@
+{
+  "info": {
+    "name": "RuoYi RBAC API Regression Collection",
+    "description": "项目一：企业权限管理系统（登录/用户/角色/越权）Postman 接口集合，含环境变量提取与业务码断言。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8081" },
+    { "key": "adminToken", "value": "" },
+    { "key": "viewerToken", "value": "" },
+    { "key": "createdUserId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01-管理员登录并提取Token",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP状态码200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('业务码200且返回token', function () {",
+              "  pm.expect(json.code).to.eql(200);",
+              "  pm.expect(json.token).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('adminToken', json.token);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"username\": \"admin\", \"password\": \"admin123\"}"
+        },
+        "url": "{{baseUrl}}/login"
+      }
+    },
+    {
+      "name": "02-获取当前管理员角色与权限",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const json = pm.response.json();",
+              "pm.test('业务码200且包含admin角色', function () {",
+              "  pm.expect(json.code).to.eql(200);",
+              "  pm.expect(json.roles).to.include('admin');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": "{{baseUrl}}/getInfo"
+      }
+    },
+    {
+      "name": "03-分页查询用户列表",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const json = pm.response.json();",
+              "pm.test('返回分页结构且rows为数组', function () {",
+              "  pm.expect(json.code).to.eql(200);",
+              "  pm.expect(json.rows).to.be.an('array');",
+              "  pm.expect(json.total).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": "{{baseUrl}}/system/user/list?pageNum=1&pageSize=10"
+      }
+    },
+    {
+      "name": "04-普通只读用户登录",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const json = pm.response.json();",
+              "pm.test('只读用户登录成功', function () {",
+              "  pm.expect(json.code).to.eql(200);",
+              "  pm.collectionVariables.set('viewerToken', json.token);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"username\": \"viewer\", \"password\": \"viewer123\"}"
+        },
+        "url": "{{baseUrl}}/login"
+      }
+    },
+    {
+      "name": "05-垂直越权校验：只读用户尝试新增用户(预期403)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const json = pm.response.json();",
+              "pm.test('业务码必须为403禁止越权', function () {",
+              "  pm.expect(json.code).to.eql(403);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{viewerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"userName\": \"illegal_user\", \"nickName\": \"越权测试\", \"password\": \"Test@1234\"}"
+        },
+        "url": "{{baseUrl}}/system/user"
+      }
+    }
+  ]
+}

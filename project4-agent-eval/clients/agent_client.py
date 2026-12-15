@@ -7,6 +7,8 @@ from typing import Any, Optional
 
 import allure
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 
 @dataclass
@@ -28,6 +30,10 @@ class AgentServiceClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
+        retries = Retry(total=2, connect=2, read=1, backoff_factor=0.1, allowed_methods=["GET"])
+        adapter = HTTPAdapter(max_retries=retries)
+        self.session.mount("http://", adapter)
+        self.session.mount("https://", adapter)
         if auth_secret:
             self.session.headers["Authorization"] = f"Bearer {auth_secret}"
 

@@ -75,12 +75,14 @@ class TestApiAndAuth:
         assert resp.status_code == 422
 
     @allure.story("真实开源缺陷探测：非法 agent_id 异常处理")
-    def test_unknown_agent_id_error_handling(self, agent_client: AgentServiceClient):
+    def test_unknown_agent_id_error_handling(
+        self, agent_client: AgentServiceClient, anon_agent_client: AgentServiceClient
+    ):
         """
         实测开源仓库行为：src/agents/agents.py::get_agent() 直接下标访问 agents[agent_id]，
         未捕获 KeyError 转换为 404，导致服务端返回 500（已在 docs/bug-and-security-findings.md 归档为真实开源缺陷）。
         """
         resp = agent_client.invoke("hello", agent_id="non_existent_agent_999")
         assert resp.status_code in (404, 500)
-        # 确认异常不会导致服务进程崩溃
-        assert agent_client.health().status_code == 200
+        # 服务端遇到未捕获异常会主动断开当前 Keep-Alive 连接，使用新连接确认进程存活
+        assert anon_agent_client.health().status_code == 200
